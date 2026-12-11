@@ -1,0 +1,23 @@
+# Packages the addon and uploads it to CurseForge (and a GitHub release) when a tag is pushed.
+# Tag "v1.2.3" = release; "v1.2.3-beta1" = beta; "v1.2.3-alpha1" = alpha.
+# Needs the repository secret CF_API_KEY (CurseForge Author Dashboard -> API Tokens).
+name: Package and release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      CF_API_KEY: ${{ secrets.CF_API_KEY }}
+      GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: BigWigsMods/packager@v2

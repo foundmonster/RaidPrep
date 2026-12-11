@@ -1,0 +1,15 @@
+## Interface: 16001
+## Title: Raid Prep
+## Notes: A small bag-style window of raid buffs and consumables: what you have, what is running and for how long, and a button to apply each one, with auction prices and an Auctionator shopping list. /prep
+## Author: Cory
+## Version: 0.5.1
+## IconTexture: Interface\Icons\INV_Potion_41
+## AddonCompartmentFunc: RaidPrep_OnAddonCompartmentClick
+## SavedVariablesPerCharacter: RaidPrepCharDB
+## OptionalDeps: Auctionator
+
+Data.lua
+Core.lua
+Shop.lua
+UI.lua
+Editor.lua

@@ -1,0 +1,6 @@
+package-as: RaidPrep
+
+ignore:
+  - .github
+  - .gitignore
+  - .pkgmeta
