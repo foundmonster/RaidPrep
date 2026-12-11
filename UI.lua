@@ -1,12 +1,14 @@
--- Raid Prep: the bag-style window, its Settings window and the confirm box.
+-- Raid Prep: the bag-style window and the confirm box. (Settings live in the editor.)
 --
 --   +------------- Raid Prep -------------+
+--   | [Frost Mage                      v] |   the list in use (switch here)
 --   | <group name>                        |   each slot: icon, order number,
 --   | [ ][ ][ ]                           |   count (bottom right), border
 --   | <group name>                        |   green = up, yellow = running low,
 --   | [ ][ ][ ][ ]                        |   red = missing, grey = you have none,
 --   | ...                                 |   time left or count under it,
---   | 6 of 9 ready   [Shopping][Settings] |   padlock badge = what a click does
+--   | 6 of 9 ready                        |
+--   | [     Edit     ][    Shopping    ]  |   padlock badge = what a click does
 --   +-------------------------------------+
 --
 -- Everything shown comes from the active list (Data.lua explains the format):
@@ -37,7 +39,7 @@ local COLORS = {
     unworn  = { 0.35, 0.35, 0.35 },
 }
 
-local win, settings, confirm
+local win, confirm, picker
 local pool, headers = {}, {}   -- slot buttons and group headers, reused
 local slots = {}               -- [entry.key] = button in use
 local footer, ticker
@@ -134,7 +136,7 @@ local function ShowTip(b)
     if ns.Clickable(entry) then
         local mode, locked = ns.Protect(entry), ns.Locked(entry, st)
         local hint
-        if mode == "off" then hint = "Clicks are off for this slot (Settings)."
+        if mode == "off" then hint = "Clicks are off for this slot (change it in Edit)."
         elseif mode == "shift" then hint = "Shift-click to use."
         elseif mode == "confirm" then
             hint = locked and "Locked. Shift-click to be asked anyway." or "Click to use: asks you first."
@@ -215,7 +217,7 @@ local function OnSlotClick(self, button, down)
     end
 
     if mode == "off" then
-        return ns.Print(name .. ": clicks are off for this slot. Change it in /prep settings.")
+        return ns.Print(name .. ": clicks are off for this slot. Change it in Edit (/prep edit).")
     elseif mode == "confirm" then
         if locked and not shift then return WhyLocked() end
         return ns.Confirm(entry, st)
@@ -371,7 +373,7 @@ local function Layout()
     if ns.InCombat() then ns.layoutPending = true; return end
     ns.layoutPending = false
     wipe(slots)
-    local y, order, used, hused = -28, 0, 0, 0
+    local y, order, used, hused = -64, 0, 0, 0
     for _, group in ipairs(ns.GROUPS) do
         local col, shown = 0, 0
         for _, entry in ipairs(group.entries) do
@@ -423,6 +425,10 @@ local function Layout()
     win:SetHeight(-y + 70)
 end
 ns.Layout = Layout
+
+function ns.UpdateListPicker()
+    if picker then UIDropDownMenu_SetText(picker, ns.db.active or "(no list)") end
+end
 
 function ns.UpdateWindow()
     if not win then return end
@@ -499,22 +505,42 @@ function ns.BuildWindow()
     close:SetScript("OnClick", function() ns.HideWindow() end)
 
     footer = win:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-    local bw = (WIDTH - 2 * PAD + 8 - 8) / 3
+
+    -- the list in use: pick another one here (not in combat: the slots change)
+    picker = CreateFrame("Frame", "RaidPrepListPicker", win, "UIDropDownMenuTemplate")
+    picker:SetPoint("TOPLEFT", win, "TOPLEFT", PAD - 17, -26)
+    UIDropDownMenu_SetWidth(picker, WIDTH - 2 * PAD - 18)
+    UIDropDownMenu_JustifyText(picker, "LEFT")
+    UIDropDownMenu_Initialize(picker, function(_, level)
+        for _, name in ipairs(ns.ListNames and ns.ListNames() or {}) do
+            local info = UIDropDownMenu_CreateInfo()
+            info.text = name
+            info.checked = name == ns.db.active
+            info.func = function()
+                if CloseDropDownMenus then CloseDropDownMenus() end
+                if name ~= ns.db.active and ns.SetActiveList then ns.SetActiveList(name) end
+            end
+            UIDropDownMenu_AddButton(info, level)
+        end
+        local info = UIDropDownMenu_CreateInfo()
+        info.text = "|cff20dd20Edit lists...|r"
+        info.notCheckable = true
+        info.func = function() if CloseDropDownMenus then CloseDropDownMenus() end; ns.ShowEditor() end
+        UIDropDownMenu_AddButton(info, level)
+    end)
+    ns.UpdateListPicker()
+
+    local bw = (WIDTH - 2 * PAD + 8 - 4) / 2
     local editB = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
-    editB:SetSize(bw, 22)
+    editB:SetSize(bw, 26)
     editB:SetText("Edit")
     editB:SetPoint("BOTTOMLEFT", win, "BOTTOMLEFT", PAD - 4, 16)
     editB:SetScript("OnClick", function() ns.ShowEditor() end)
     local shop = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
-    shop:SetSize(bw, 22)
+    shop:SetSize(bw, 26)
     shop:SetText("Shopping")
     shop:SetPoint("LEFT", editB, "RIGHT", 4, 0)
     shop:SetScript("OnClick", function() ns.ShowShop() end)
-    local gear = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
-    gear:SetSize(bw, 22)
-    gear:SetText("Settings")
-    gear:SetPoint("LEFT", shop, "RIGHT", 4, 0)
-    gear:SetScript("OnClick", function() ns.ShowSettings() end)
 
     -- holding or letting go of Shift flips the padlocks
     win:RegisterEvent("MODIFIER_STATE_CHANGED")
@@ -548,178 +574,4 @@ end
 
 function ns.ToggleWindow()
     if win and win:IsShown() then ns.HideWindow() else ns.ShowWindow() end
-end
-
--- Settings window ------------------------------------------------------------------------
-
-local SW = 600
-local rowsUI = {}
-local dropCount = 0
-
-local function Changed()
-    if ns.InCombat() then ns.Print("Changes show after combat.") end
-    Layout()
-    ns.Refresh()
-end
-
--- One row per slot: [x] icon  real name   [click dropdown]
-local function SettingsRow(i)
-    if rowsUI[i] then return rowsUI[i] end
-    local r = CreateFrame("Frame", nil, settings)
-    r:SetSize((SW - 2 * PAD) / 2, 26)
-
-    r.check = CreateFrame("CheckButton", nil, r, "UICheckButtonTemplate")
-    r.check:SetSize(24, 24)
-    r.check:SetPoint("LEFT", r, "LEFT", -4, 0)
-    r.check:SetScript("OnClick", function(self)
-        if r.entry then ns.SetOn(r.entry, self:GetChecked() and true or false); Changed() end
-    end)
-    r.icon = r:CreateTexture(nil, "ARTWORK")
-    r.icon:SetSize(18, 18)
-    r.icon:SetPoint("LEFT", r.check, "RIGHT", 2, 0)
-    r.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-    r.name = r:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-    r.name:SetPoint("LEFT", r.icon, "RIGHT", 5, 0)
-    r.name:SetWidth(112); r.name:SetJustifyH("LEFT"); r.name:SetWordWrap(false)
-
-    dropCount = dropCount + 1
-    local dd = CreateFrame("Frame", "RaidPrepProtectDrop" .. dropCount, r, "UIDropDownMenuTemplate")
-    dd:SetPoint("LEFT", r, "LEFT", 140, -2)
-    UIDropDownMenu_SetWidth(dd, 100)
-    UIDropDownMenu_JustifyText(dd, "LEFT")
-    UIDropDownMenu_Initialize(dd, function(_, level)
-        if not r.entry then return end
-        for _, p in ipairs(ns.PROTECT) do
-            local info = UIDropDownMenu_CreateInfo()
-            info.text = p.text
-            info.checked = (ns.Protect(r.entry) == p.key)
-            info.func = function()
-                ns.SetProtect(r.entry, p.key)
-                UIDropDownMenu_SetText(dd, p.text)
-                if CloseDropDownMenus then CloseDropDownMenus() end
-                Changed()
-            end
-            UIDropDownMenu_AddButton(info, level)
-        end
-    end)
-    r.drop = dd
-    r:EnableMouse(true)
-    r:SetScript("OnEnter", function(self)
-        if not self.entry then return end
-        local fake = { entry = self.entry }
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        local st = ns.state[self.entry.key]
-        if st and st.itemID then GameTooltip:SetItemByID(st.itemID)
-        elseif st and st.spellID and GameTooltip.SetSpellByID then GameTooltip:SetSpellByID(st.spellID)
-        else GameTooltip:AddLine(st and st.name or "?") end
-        GameTooltip:Show()
-    end)
-    r:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    rowsUI[i] = r
-    return r
-end
-
-local function FillSettings()
-    local half = math.ceil(#ns.ENTRIES / 2)
-    local bottom = -54
-    for i, entry in ipairs(ns.ENTRIES) do
-        local r = SettingsRow(i)
-        local col = (i > half) and 1 or 0
-        local row = (i > half) and (i - half - 1) or (i - 1)
-        local y = -54 - row * 28
-        r:ClearAllPoints()
-        r:SetPoint("TOPLEFT", settings, "TOPLEFT", PAD + col * (SW - 2 * PAD) / 2, y)
-        r.entry = entry
-        local st = ns.state[entry.key] or {}
-        r.check:SetChecked(ns.IsOn(entry))
-        r.icon:SetTexture(st.icon or 134400)
-        r.name:SetText(st.name or "?")
-        if ns.Clickable(entry) then
-            for _, p in ipairs(ns.PROTECT) do
-                if p.key == ns.Protect(entry) then UIDropDownMenu_SetText(r.drop, p.text) end
-            end
-            r.drop:Show()
-        else
-            r.drop:Hide()
-        end
-        r:Show()
-        bottom = math.min(bottom, y - 28)
-    end
-    for i = #ns.ENTRIES + 1, #rowsUI do rowsUI[i]:Hide(); rowsUI[i].entry = nil end
-    return bottom
-end
-
-function ns.ShowSettings()
-    if not settings then
-        settings = CreateFrame("Frame", "RaidPrepSettingsFrame", UIParent, BACKDROP_TEMPLATE)
-        settings:SetFrameStrata("DIALOG")
-        settings:SetToplevel(true)
-        settings:SetClampedToScreen(true)
-        settings:EnableMouse(true)
-        settings:SetMovable(true)
-        settings:RegisterForDrag("LeftButton")
-        settings:SetScript("OnDragStart", settings.StartMoving)
-        settings:SetScript("OnDragStop", settings.StopMovingOrSizing)
-        settings:SetPoint("CENTER", UIParent, "CENTER", -200, 0)
-        settings:SetWidth(SW)
-        if settings.SetBackdrop then settings:SetBackdrop(DIALOG_BACKDROP) end
-        ns.Opaque(settings)
-        table.insert(UISpecialFrames, "RaidPrepSettingsFrame")
-
-        local header = settings:CreateTexture(nil, "ARTWORK")
-        header:SetTexture("Interface\\DialogFrame\\UI-DialogBox-Header")
-        header:SetSize(256, 64)
-        header:SetPoint("TOP", settings, "TOP", 0, 12)
-        local title = settings:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        title:SetPoint("TOP", header, "TOP", 0, -14)
-        title:SetText("Raid Prep Settings")
-        local close = CreateFrame("Button", nil, settings, "UIPanelCloseButton")
-        close:SetPoint("TOPRIGHT", settings, "TOPRIGHT", -5, -5)
-
-        settings.listName = settings:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-        settings.listName:SetPoint("TOPLEFT", settings, "TOPLEFT", PAD, -30)
-
-        -- below the rows; moved by OnShow
-        settings.warnTitle = settings:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-        settings.warnTitle:SetText("Running low (yellow) under")
-        settings.radios = {}
-        for i, value in ipairs(ns.WARN_CHOICES) do
-            local r = CreateFrame("CheckButton", nil, settings, "UIRadioButtonTemplate")
-            local t = settings:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-            t:SetPoint("LEFT", r, "RIGHT", 4, 0)
-            t:SetText((value / 60) .. " min")
-            r:SetScript("OnClick", function()
-                ns.db.warn = value
-                for _, o in ipairs(settings.radios) do o:SetChecked(o == r) end
-                ns.Refresh()
-            end)
-            r.value = value
-            settings.radios[i] = r
-        end
-        settings.note = settings:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-        settings.note:SetWidth(SW - 2 * PAD)
-        settings.note:SetJustifyH("LEFT")
-        settings.note:SetText("Untick a slot to hide it. The dropdown sets how a click works: Click "
-            .. "(shift-click when it's already up), Shift-click only, Ask first, or Can't click. "
-            .. "/prep opens the window, /prep edit the list editor, /prep shop the shopping list, /prep reset moves it back.")
-
-        settings:SetScript("OnShow", function(self)
-            self.listName:SetText("List: " .. (ns.db.active or "none"))
-            local bottom = FillSettings()
-            local y = bottom - 14
-            self.warnTitle:ClearAllPoints()
-            self.warnTitle:SetPoint("TOPLEFT", self, "TOPLEFT", PAD, y)
-            for i, r in ipairs(self.radios) do
-                r:ClearAllPoints()
-                r:SetPoint("TOPLEFT", self, "TOPLEFT", PAD + (i - 1) * 120, y - 20)
-                r:SetChecked(r.value == ns.db.warn)
-            end
-            self.note:ClearAllPoints()
-            self.note:SetPoint("TOPLEFT", self, "TOPLEFT", PAD, y - 52)
-            self:SetHeight(-(y - 52) + 60)
-        end)
-        settings:Hide()
-    end
-    if settings:IsShown() then settings:Hide() end
-    settings:Show()
 end
